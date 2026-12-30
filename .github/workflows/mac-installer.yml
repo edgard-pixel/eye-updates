@@ -1,0 +1,86 @@
+name: Instalador de EYE para Apple Silicon
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mac-installer.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Versión publicada (vX.Y.Z)
+        required: true
+        default: v0.5.8
+
+permissions:
+  contents: write
+jobs:
+  instalador:
+    if: github.repository == 'edgard-pixel/eye-updates'
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.5.8' }}
+    steps:
+      - name: Verificar el paquete publicado
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          v="${TAG#v}"
+          zip="EYE-Mac-M2-$v.zip"
+          pkg="EYE-Instalar-Mac-Apple-Silicon-$v.pkg"
+          curl -fsSL --retry 3 "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" -o release.json
+          if jq -e --arg p "$pkg" '.assets | any(.name == $p)' release.json >/dev/null; then
+            echo "El instalador ya existe."
+            exit 0
+          fi
+          hash=$(jq -er --arg z "$zip" '.assets[] | select(.name == $z) | .digest | split(":")[1]' release.json)
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$TAG" == v0.5.8 ]]; then
+            test "$hash" = e9d94f7db9ba7cadace48c52e9397a0133ba5db9c9612290f2e8ee0607895189
+          fi
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip" -o "$zip"
+          echo "$hash  $zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" unpack
+          mkdir root
+          mv unpack/EYE.app root/
+          test -x root/EYE.app/Contents/MacOS/EYE
+          info=root/EYE.app/Contents/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$info")" = "$v"
+          test "$(plutil -extract CFBundleIdentifier raw "$info")" = es.aureka.eye
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+      - name: Crear y probar una instalación en Aplicaciones del usuario
+        if: env.PKG != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgbuild --analyze --root root components.plist
+          /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' components.plist
+          /usr/libexec/PlistBuddy -c 'Set :0:BundleIsVersionChecked true' components.plist
+          pkgbuild --root root --component-plist components.plist --install-location /Applications \
+            --identifier es.aureka.eye.pkg --version "${TAG#v}" EYE.pkg
+          cat > distribution.xml <<'XML'
+          <installer-gui-script minSpecVersion="2">
+            <title>EYE</title>
+            <options customize="never" hostArchitectures="arm64" require-scripts="false"/>
+            <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+            <volume-check><allowed-os-versions><os-version min="13.3"/></allowed-os-versions></volume-check>
+            <choices-outline><line choice="eye"/></choices-outline>
+            <choice id="eye" visible="false"><pkg-ref id="es.aureka.eye.pkg"/></choice>
+            <pkg-ref id="es.aureka.eye.pkg"><must-close><app id="es.aureka.eye"/></must-close></pkg-ref>
+            <pkg-ref id="es.aureka.eye.pkg">EYE.pkg</pkg-ref>
+          </installer-gui-script>
+          XML
+          productbuild --distribution distribution.xml --package-path . "$PKG"
+          installer -pkg "$PKG" -dominfo
+          installer -pkg "$PKG" -target CurrentUserHomeDirectory
+          app="$HOME/Applications/EYE.app"
+          test -x "$app/Contents/MacOS/EYE"
+          diff -qr root/EYE.app "$app"
+          shasum -a 256 "$PKG"
+      - name: Añadir el instalador sin sustituir otros archivos
+        if: success() && env.PKG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$PKG" --repo "$GITHUB_REPOSITORY"
