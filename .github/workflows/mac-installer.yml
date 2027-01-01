@@ -7,8 +7,8 @@ on:
       tag:
         description: Versión publicada (vX.Y.Z)
         required: true
-      alternativo:
-        description: Empaquetar en Mac Intel si no hay máquinas ARM disponibles
+      nativo:
+        description: Usar máquina Apple Silicon para la prueba si hay capacidad ARM
         type: boolean
         default: false
 
@@ -17,7 +17,7 @@ permissions:
 jobs:
   instalador:
     if: github.repository == 'edgard-pixel/eye-updates'
-    runs-on: ${{ inputs.alternativo && 'macos-15-intel' || 'macos-26' }}
+    runs-on: ${{ inputs.nativo && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 12
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
