@@ -24,13 +24,15 @@ jobs:
     steps:
       - name: Verificar el paquete publicado
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           v="${TAG#v}"
           zip="EYE-Mac-M2-$v.zip"
           pkg="EYE-Instalar-Mac-Apple-Silicon-$v.pkg"
-          curl -fsSL --retry 3 "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" -o release.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
           if jq -e --arg p "$pkg" '.assets | any(.name == $p)' release.json >/dev/null; then
             echo "El instalador ya existe."
             exit 0
@@ -40,7 +42,7 @@ jobs:
           if [[ "$TAG" == v0.5.8 ]]; then
             test "$hash" = e9d94f7db9ba7cadace48c52e9397a0133ba5db9c9612290f2e8ee0607895189
           fi
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip" -o "$zip"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$zip"
           echo "$hash  $zip" | shasum -a 256 -c -
           ditto -x -k "$zip" unpack
           mkdir root
