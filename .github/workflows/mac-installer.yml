@@ -1,8 +1,5 @@
 name: Instalador de EYE para Apple Silicon
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/mac-installer.yml]
   release:
     types: [published]
   workflow_dispatch:
@@ -10,17 +7,20 @@ on:
       tag:
         description: Versión publicada (vX.Y.Z)
         required: true
-        default: v0.5.8
+      alternativo:
+        description: Empaquetar en Mac Intel si no hay máquinas ARM disponibles
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 jobs:
   instalador:
     if: github.repository == 'edgard-pixel/eye-updates'
-    runs-on: macos-26
+    runs-on: ${{ inputs.alternativo && 'macos-15-intel' || 'macos-26' }}
     timeout-minutes: 12
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.5.8' }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - name: Verificar el paquete publicado
         shell: bash
@@ -73,8 +73,20 @@ jobs:
           </installer-gui-script>
           XML
           productbuild --distribution distribution.xml --package-path . "$PKG"
-          installer -pkg "$PKG" -dominfo
-          installer -pkg "$PKG" -target CurrentUserHomeDirectory
+          testpkg="$PKG"
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            # El producto publicado sigue limitado a Apple Silicon. Probar el mismo
+            # componente en Intel con una distribución solo para la verificación.
+            sed 's/hostArchitectures="arm64"/hostArchitectures="x86_64"/' distribution.xml > test.xml
+            productbuild --distribution test.xml --package-path . prueba.pkg
+            testpkg=prueba.pkg
+            pkgutil --expand "$PKG" expanded
+            pkgutil --expand "$testpkg" test-expanded
+            diff -qr expanded/EYE.pkg test-expanded/EYE.pkg
+            grep -q 'hostArchitectures="arm64"' expanded/Distribution
+          fi
+          installer -pkg "$testpkg" -dominfo
+          installer -pkg "$testpkg" -target CurrentUserHomeDirectory
           app="$HOME/Applications/EYE.app"
           test -x "$app/Contents/MacOS/EYE"
           diff -qr root/EYE.app "$app"
